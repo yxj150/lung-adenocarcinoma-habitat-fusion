@@ -4,12 +4,12 @@ RERUN_FULL - Step 4: Late fusion (weighted soft voting)
 Components:
   Clinical      RERUN_FULL/01_Clinical/01_predictions_best.csv   (Step-1 best)
   DeepLearning  RERUN_FULL/03_DeepLearning/03b_dl_predictions_ens.csv
-  Habitat       RERUN_FULL/02_Habitat/std_pop/02i_habitat_predictions_intra_peri_pop.csv
-                (population-level clustering: k=3 centres learned on pooled
-                 Train voxels, fixed boundaries applied to all patients;
-                 intra + peri ring, ICC-screened, LASSO 1-SE, 14 features)
-                (standard workflow: intra + peritumoral k=3 sub-regions,
-                 ICC-screened, LASSO 1-SE, 10 features)
+                (Kinetics-400-pretrained ResNet18-3D, 5-seed ensemble)
+  Habitat       RERUN_FULL/02_Habitat/std_k2_1mm/habitat_predictions_k2_1mm.csv
+                (K=2 two-channel clustering: HU + 3x3x3 local entropy on
+                 1 x 1 x 1 mm resampled CT, global scaler + KMeans(k=2)
+                 learned once on pooled TRAIN voxels; intra + pruned 3-mm
+                 peri3 ring -> 4 sub-regions; LASSO 1-SE, 13 features)
 
 Fusion weight = 0.5 clinical + 0.3 deep learning + 0.2 habitat (5:3:2 soft
 voting on class probabilities).
@@ -65,7 +65,7 @@ def load_norm(path, drop_cols=()):
 # ------------------------------------------------------------------ load
 clin = load_norm(f'{ROOT}/01_Clinical/01_predictions_best.csv')
 dl = load_norm(f'{ROOT}/03_DeepLearning/03b_dl_predictions_ens.csv')
-hab = pd.read_csv(f'{ROOT}/02_Habitat/std_pop/02i_habitat_predictions_intra_peri_pop.csv')
+hab = pd.read_csv(f'{ROOT}/02_Habitat/std_k2_1mm/habitat_predictions_k2_1mm.csv')
 hab = hab[['ID', 'Dataset', 'True_class', 'Pred_class',
            'p_class1', 'p_class2', 'p_class3']]
 
@@ -394,10 +394,10 @@ LAST/Final_NoOrdinal methodology; AUROC/accuracy unaffected)
 
 Components
   Clinical      Step-1 best model (RF) predictions
-  DeepLearning  EfficientNet-B0-3D, 3-seed ensemble + 8-flip TTA
-  Habitat       habitat radiomics (population-level k=3 clustering,
-                fixed HU boundaries -570.3/-207.4 learned on Train only;
-                intra + 3-mm ring, ICC-screened, LASSO 1-SE, 14 features)
+  DeepLearning  Kinetics-400-pretrained ResNet18-3D, 5-seed ensemble + 8-flip TTA
+  Habitat       habitat radiomics (K=2 two-channel HU+entropy clustering on
+                1-mm inputs, intra + pruned peri3 -> 4 sub-regions;
+                LASSO 1-SE, 13 features)
 
 Macro AUC by model and dataset
 ''')

@@ -3,7 +3,7 @@
 DL_V2 : re-run of the 3D deep-learning branch with alternative backbones
 =============================================================================
 Motivation
-  The deployed branch (EfficientNet-B0-3D, trained from scratch, no
+  The original branch (EfficientNet-B0-3D, trained from scratch, no
   pretraining) contributed little in the ablation.  This script re-trains the
   branch with several *common* 3D architectures, including Kinetics-400
   pretrained video CNNs / transformers, under the SAME protocol as the

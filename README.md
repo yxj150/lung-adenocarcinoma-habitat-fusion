@@ -1,83 +1,12 @@
-# Code release: final trained models (clinical, habitat, deep learning, fusion)
+# Code release
 
-This repository contains the code and final model artefacts for the four
-models reported in the manuscript, so that future investigators can apply
-the exact deployed models:
-
-1. **Clinical model** — Random Forest on 7 clinical/CT descriptors.
-2. **Habitat (radiomics) model** — population-level 3-habitat decomposition
-   (k-means centres learned once on pooled training voxels) + 14-feature
-   multinomial LASSO.
-3. **Deep-learning model** — Kinetics-400-pretrained ResNet18-3D,
-   five-seed ensemble (seeds 42 / 123 / 2024 / 3407 / 777) with 8-flip
-   test-time augmentation, on 64³ tumour-centred crops.
-4. **Fusion model** — late fusion of the three components by weighted soft
-   voting (clinical : deep learning : habitat = 5 : 3 : 2) followed by a
-   post-hoc temperature scaling (T = 0.45, fitted on the training set).
-
-Cohort/dataset split assignment tables are part of the study data, not the
-code, and are therefore not included; every script reads them from a single
-`00_Split` CSV (see each script header).
-
----
-
-## Repository layout
-
-```
-clinical/
-  clinical_model.py                     full clinical pipeline: univariate
-                                        screening -> multinomial LASSO (1-SE)
-                                        -> LR / SVM / RF / XGBoost with 5-fold
-                                        CV -> best model selection + SHAP
-  models/final_hyperparameters.txt      final RF configuration (deployed)
-  models/final_features.txt             final 7-feature set
-
-habitat/
-  habitat_feature_extraction.py         population-level habitat clustering
-                                        (KMeans k=3 on pooled TRAIN tumour
-                                        voxels, random_state=0) + PyRadiomics
-                                        feature extraction (intra + 3-mm ring)
-  habitat_model_14features.py           the deployed 14-feature habitat model:
-                                        ICC screen -> z-score -> Spearman
-                                        |rho|<0.9 -> multinomial LASSO (10-fold,
-                                        1-SE) -> multinomial LR; reproduces the
-                                        final features, coefficients and metrics
-  models/pop_kmeans_centers.npz         final k=3 centres (-729.0 / -411.7 /
-                                        -3.2 HU) and boundaries (-570.3 /
-                                        -207.4 HU)
-  models/final_14feature_lasso_coefficients.csv
-                                        final 14 features + per-class LASSO
-                                        coefficients (the "final features and
-                                        weights" of the habitat model)
-  models/02i_population_summary.txt     reference metrics of the habitat model
-
-deep_learning/
-  preprocess_64cube.py                  tumour-centred 64³ crop extraction,
-                                        HU clip [-1000, 400] -> [0, 1]
-  train_r3d18.py                        model definitions (Net), training loop
-                                        and evaluation for the DL branch
-  weights/model_seed{42,123,2024,3407,777}.pth
-                                        the five final checkpoints (~133 MB
-                                        each, stored via Git LFS)
-
-fusion/
-  fusion_model.py                       5:3:2 weighted soft voting + post-hoc
-                                        temperature scaling + bootstrap /
-                                        weight-sensitivity / ablation analyses
-  _fusion_common.py                     shared temperature-scaling module
-                                        (single source of truth)
-  models/fusion_temperature.json        final temperature T = 0.45 (fitted on
-                                        Train, criterion RPS)
-```
+Reproduction code for the four final models: clinical, habitat, deep learning, fusion.
 
 ## Environment
 
-Two interpreters were used (see versions actually used for the reported
-results):
-
 | Component | Python | Key packages |
 |---|---|---|
-| Clinical / habitat model / fusion | 3.9 | scikit-learn 1.6.1, PyRadiomics v3.1.0, SimpleITK 2.5.6, pandas, numpy, scipy, matplotlib |
+| Clinical / habitat / fusion | 3.9 | scikit-learn 1.6.1, PyRadiomics 3.1.0, SimpleITK 2.5.6, pandas, numpy, scipy, matplotlib |
 | Deep learning | 3.10 (CUDA) | torch 2.8.0+cu128, torchvision, SimpleITK 2.5.4, nibabel 5.4.2, scikit-learn 1.7.2 |
 
 ```
@@ -86,55 +15,74 @@ pip install scikit-learn==1.6.1 pyradiomics==3.1.0 SimpleITK==2.5.6 \
 pip install torch==2.8.0 torchvision --index-url https://download.pytorch.org/whl/cu128
 ```
 
-## Input data expected by the code
+## Input data
 
-* `CT/{ID}.nii.gz`, `mask/{ID}.nii.gz` — native CT (HU) and tumour mask,
-  same grid.
-* `00_Split/00_dataset_assignments.csv`, `00_clinical_all.csv`,
-  `00_nodule_type.csv` — pre-defined cohort assignment and clinical table
-  (study data; adjust the `*_DIR`/`*_SPLIT` constants at the top of each
-  script to your paths).
-* Clinical variables used by the final model (7):
-  `Tumor_Markers, SCG, Morphology, Air_Bronchogram, Pleural_Tag, LD_mm, CTmean`.
+* `CT/{ID}.nii.gz`, `mask/{ID}.nii.gz` — native CT (HU) and tumour mask, same grid.
+* `RERUN_FULL/00_Split/00_dataset_assignments.csv`, `00_clinical_all.csv`, `00_nodule_type.csv` — split and clinical tables. Set `LUNG_DATA_ROOT` to the directory containing your data. It defaults to `~/lung_data` in your home directory.
+* Clinical features (7): `Tumor_Markers, SCG, Morphology, Air_Bronchogram, Pleural_Tag, LD_mm, CTmean`.
 
-## Reproducing the reported models
+## Steps
 
-1. **Clinical** — `python clinical/clinical_model.py`. All randomness is
-   seeded (`random_state=42`); the pipeline re-selects the same 7 features
-   and the same RF hyperparameters as in
-   `clinical/models/final_hyperparameters.txt`.
-2. **Habitat** — run `habitat/habitat_feature_extraction.py` (Phase A
-   refits the k-means centres deterministically; the shipped
-   `models/pop_kmeans_centers.npz` is the one used in the paper), then
-   `habitat/habitat_model_14features.py`, which reproduces the 14-feature
-   signature and its per-class LASSO coefficients
-   (`models/final_14feature_lasso_coefficients.csv`).
-3. **Deep learning** — `deep_learning/preprocess_64cube.py` builds the
-   64³ cache; `deep_learning/train_r3d18.py` defines and trains the model
-   (the `Net` class in that file is exactly the architecture of the shipped
-   checkpoints). The deployed ensemble uses the five shipped checkpoints
-   (`deep_learning/weights/`); to apply them, load each checkpoint with
-   `torch.load(pth, weights_only=False)` and restore its `state_dict` into
-   `Net('r3d18')`; per-case probabilities are the mean softmax over the
-   five seeds with 8-flip test-time augmentation.
-4. **Fusion** — `fusion/fusion_model.py` combines the three components'
-   class probabilities with weights 0.5 / 0.3 / 0.2 and applies the shipped
-   temperature `T = 0.45` (`models/fusion_temperature.json`, criterion RPS,
-   fitted on Train). Temperature scaling is monotone per sample: accuracy,
-   F1 and confusion matrices are unchanged; only probability-dependent
-   metrics (one-vs-rest AUROC slightly, RPS and calibration) are affected.
+Run in order.
 
-## Notes
+**0. Resampling**
+```
+python resample_1mm.py
+```
+Resamples `CT/` + `mask/` to 1 × 1 × 1 mm isotropic (CT linear, outside FOV −1024 HU, int16; mask nearest-neighbour, 0/1, outside FOV 0, uint8), preserving orientation and origin; CT and mask share the same target grid. Writes `CT_1mm/`, `MASK_1mm/`, `resample_1mm_QC.csv`. Resumable.
 
-* The five `.pth` checkpoints total ≈ 650 MB. For GitHub, push them via
-  **Git LFS**, or deposit them in a Zenodo repository and link it here.
-* Patient-level data (imaging + clinical tables) are available from the
-  corresponding author under reasonable request, per the data-availability
-  statement of the manuscript.
+**1. Inter-observer reproducibility screen**
+Two physicians independently delineate 200 cases. Compute ICC(2,1) per feature; retain features with ICC(2,1) ≥ 0.75 for the subsequent analysis.
 
+**2. Clinical**
+```
+python clinical/clinical_model.py
+```
+Seeded (`random_state=42`); reproduces the 7-feature RF in `clinical/models/final_hyperparameters.txt` and `final_features.txt`.
 
-* The five `.pth` checkpoints total ≈ 650 MB. For GitHub, push them via
-  **Git LFS**, or deposit them in a Zenodo repository and link it here.
-* Patient-level data (imaging + clinical tables) are available from the
-  corresponding author under reasonable request, per the data-availability
-  statement of the manuscript.
+**3. Habitat (K = 2, two-channel, 1 mm)**
+```
+python habitat/habitat_feature_extraction.py
+python habitat/habitat_model_13features.py
+```
+`habitat_feature_extraction.py`: two channels per voxel (HU + 3×3×3 local Shannon entropy, binWidth 25 over [−1350, 150]); one global z-score scaler and KMeans(k=2, n_init=10, random_state=0) fitted on pooled TRAIN voxels -> `habitat/models/model_k2_1mm.json` (use `--refit` to redo, `--smoke` for an 8-case dry run). Fixed H1/H2 labels (ascending centroid HU) on intra + pruned 3-mm peri3 (3 voxels), PyRadiomics Original 107 + `voxel_fraction` per sub-region (4 total) -> `RERUN_FULL/02_Habitat/features/habitat_features_k2_1mm.csv` (resumable).
+
+`habitat_model_13features.py`: Train-only median imputation -> variance filter (sd > 1e-6) -> z-score -> Spearman |ρ| < 0.90 -> LASSO 10-fold 1-SE/2-SE -> balanced multinomial LR. Writes `habitat/models/final_13feature_lasso_coefficients.csv`, `k2_1mm_summary.txt`, and 4-cohort predictions/metrics.
+
+**4. Deep learning**
+```
+python deep_learning/preprocess_64cube.py
+```
+Builds the tumour-centred 64³ (= 64 mm) cache from `CT_1mm/`, HU clip [−1000, 400] -> [0, 1]. The deployed ensemble uses the five checkpoints in `deep_learning/weights/model_seed{42,123,2024,3407,777}.pth`: load each with `torch.load(pth, weights_only=False)`, restore `state_dict` into `Net('r3d18')` from `deep_learning/train_r3d18.py`, average softmax over the five seeds with 8-flip TTA.
+
+**5. Fusion**
+```
+python fusion/fusion_model.py
+```
+Weighted soft voting 0.5 clinical / 0.3 deep learning / 0.2 habitat + post-hoc temperature scaling fitted on Train (criterion RPS, cached in `fusion/models/fusion_temperature.json`).
+
+## Layout
+
+```
+resample_1mm.py                       step 0
+clinical/
+  clinical_model.py
+  models/final_hyperparameters.txt
+  models/final_features.txt
+habitat/
+  habitat_feature_extraction.py
+  habitat_model_13features.py
+  models/model_k2_1mm.json
+  models/final_13feature_lasso_coefficients.csv
+  models/k2_1mm_summary.txt
+deep_learning/
+  preprocess_64cube.py
+  train_r3d18.py
+  weights/model_seed{42,123,2024,3407,777}.pth
+fusion/
+  fusion_model.py
+  _fusion_common.py
+  models/fusion_temperature.json
+```
+
+The five `.pth` checkpoints total ≈ 650 MB; push via Git LFS or deposit in Zenodo. Patient-level data are available from the corresponding author on reasonable request.

@@ -9,7 +9,7 @@ Workflow (training set only for every selection step):
       Logistic regression / SVM(RBF) / Random forest / XGBoost
   3.  Evaluation on Train / Internal_Val / External_Val_1 / External_Val_2
       ROC (macro OvR + per class), confusion matrix, calibration,
-      decision-curve analysis, SHAP (XGBoost)
+      decision-curve analysis, SHAP (final random forest)
   4.  Best model = highest Internal_Val macro AUC -> saved for Step 4 fusion
 Output -> RERUN_FULL/01_Clinical/
 """
@@ -475,36 +475,100 @@ for r, k in enumerate(range(3)):
 fig.tight_layout()
 save_fig(fig, f'01_dca_{BEST}')
 
-try:
-    xgb_model = models['XGBoost']
-    explainer = shap.TreeExplainer(xgb_model)
-    Xpd = train[FEATS].astype(float)
-    sv = explainer.shap_values(Xpd)
-    if isinstance(sv, list):
-        sv = np.stack(sv, axis=-1)
-    if np.asarray(sv).ndim == 2:
-        sv = np.stack([sv, -sv, sv], axis=-1)
-    imp = np.abs(sv).mean(axis=(0, 2))
-    order = np.argsort(imp)
-    fig, axes = plt.subplots(1, 3, figsize=(3 * 60 * mm, 70 * mm))
-    for k, ax in enumerate(axes):
-        ax.barh(range(len(order)), imp[order], color=MODEL_COLORS['XGBoost'],
-                lw=0)
-        ax.set_yticks(range(len(order)))
-        ax.set_yticklabels([FEATS[i] for i in order], fontsize=5.5)
-        ax.set_xlabel('mean |SHAP|')
-        ax.set_title(f'{CLASS_NAMES[k]} (global)', fontsize=7)
-    fig.tight_layout()
-    save_fig(fig, '01_shap_global_importance')
-    shap_tab = pd.DataFrame({'Feature': FEATS,
-                             'meanSHAP_class1': np.abs(sv[:, :, 0]).mean(0),
-                             'meanSHAP_class2': np.abs(sv[:, :, 1]).mean(0),
-                             'meanSHAP_class3': np.abs(sv[:, :, 2]).mean(0)})
-    shap_tab['meanSHAP_overall'] = np.abs(sv).mean(axis=(0, 2))
-    shap_tab.sort_values('meanSHAP_overall', ascending=False).round(4).to_csv(
-        f'{OUT}/01_shap_importance.csv', index=False)
-except Exception as e:
-    print('SHAP failed:', e)
+# SHAP for the FINAL deployed clinical model (Random Forest, 7 features).
+# Same convention as the manuscript RF SHAP: re-fit the exact deployed RF on
+# the 7 LASSO-retained features with random_state=42, class_weight='balanced'.
+DEPLOYED_FEATS = ['Tumor_Markers', 'SCG', 'Morphology', 'Air_Bronchogram',
+                  'Pleural_Tag', 'LD_mm', 'CTmean']
+SHAP_CLASS_NAMES = ['AAH/AIS', 'MIA', 'IAC']
+CLASS_COLORS = ['#4C72B0', '#DD8452', '#55A868']
+rf_deployed = RandomForestClassifier(n_estimators=500, max_depth=6,
+                                     min_samples_leaf=5, max_features='sqrt',
+                                     class_weight='balanced', random_state=42,
+                                     n_jobs=4)
+rf_deployed.fit(train[DEPLOYED_FEATS], ytr)
+Xtr_shap = train[DEPLOYED_FEATS].astype(float)
+explainer = shap.TreeExplainer(rf_deployed)
+sv = explainer.shap_values(Xtr_shap)
+if isinstance(sv, list):
+    sv = np.stack(sv, axis=-1)
+sv = np.asarray(sv, dtype=float)
+if sv.ndim == 2:
+    sv = np.stack([sv, -sv, sv], axis=-1)
+print('SHAP values:', sv.shape)
+np.savez_compressed(f'{OUT}/01_shap_RF_values.npz',
+                    values=sv, features=np.array(DEPLOYED_FEATS),
+                    IDs=train['ID'].values)
+
+imp_overall = np.abs(sv).mean(axis=(0, 2))
+imp_class = np.abs(sv).mean(axis=0)            # (m, 3)
+imp = pd.DataFrame({'Feature': DEPLOYED_FEATS,
+                    'mean_abs_SHAP_overall': imp_overall,
+                    'mean_abs_SHAP_class1_AAH_AIS': imp_class[:, 0],
+                    'mean_abs_SHAP_class2_MIA': imp_class[:, 1],
+                    'mean_abs_SHAP_class3_IAC': imp_class[:, 2]})
+imp.sort_values('mean_abs_SHAP_overall', ascending=False).round(5).to_csv(
+    f'{OUT}/01_shap_RF_importance.csv', index=False)
+
+# per-class beeswarm (feature rows sorted by overall mean |SHAP|)
+order = np.argsort(imp_overall)
+norm = matplotlib.colors.Normalize(vmin=0, vmax=1)
+cmap = matplotlib.colors.LinearSegmentedColormap.from_list(
+    'fuv', ['#3B67C4', '#8FB3E0', '#E8E8E8', '#EDA48F', '#D24D3E'])
+fig, axes = plt.subplots(1, 3, figsize=(3 * 62 * mm, 92 * mm), sharey=True)
+for k, ax in enumerate(axes):
+    for yi, fi in enumerate(order):
+        x = sv[:, fi, k]
+        v = Xtr_shap.iloc[:, fi].values
+        vn = (v - v.min()) / (v.max() - v.min() + 1e-12)
+        jit = (np.random.RandomState(0).rand(len(x)) - 0.5) * 0.28
+        ax.scatter(x, yi + jit, c=vn, cmap=cmap, norm=norm,
+                   s=3.2, lw=0, alpha=0.75, rasterized=True)
+    ax.axvline(0, color='#888888', lw=0.6, ls='--', zorder=0)
+    ax.set_xlabel(f'SHAP value (class {k + 1}: {SHAP_CLASS_NAMES[k]})', fontsize=7)
+    ax.set_xlim(-0.32, 0.32)
+    ax.tick_params(axis='y', length=0)
+fig.subplots_adjust(left=0.17, right=0.99, top=0.90, bottom=0.14, wspace=0.10)
+axes[0].set_yticks(range(len(DEPLOYED_FEATS)))
+axes[0].set_yticklabels([DEPLOYED_FEATS[i] for i in order], fontsize=7)
+sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
+cb = fig.colorbar(sm, ax=axes, fraction=0.014, pad=0.012)
+cb.set_label('Feature value (row-normalised)', fontsize=7)
+cb.ax.tick_params(labelsize=6)
+save_fig(fig, '01_shap_RF_beeswarm')
+
+# (A) overall importance bar + (B) per-class heatmap
+fig, axes = plt.subplots(1, 2, figsize=(124 * mm, 62 * mm),
+                         gridspec_kw={'width_ratios': [1, 1.25]})
+ax = axes[0]
+ax.barh(range(len(order)), imp_overall[order], color=CLASS_COLORS[0], lw=0,
+        height=0.62)
+ax.set_yticks(range(len(DEPLOYED_FEATS)))
+ax.set_yticklabels([DEPLOYED_FEATS[i] for i in order], fontsize=7)
+ax.set_xlabel('mean |SHAP value| (all classes)')
+ax.set_xlim(0, imp_overall.max() * 1.12)
+for yi, fi in enumerate(order):
+    ax.text(imp_overall[fi] + imp_overall.max() * 0.02, yi,
+            f'{imp_overall[fi]:.3f}', va='center', fontsize=6, color='#333333')
+ax.grid(axis='x', alpha=0.22, lw=0.5)
+ax.set_axisbelow(True)
+ax = axes[1]
+hmap = imp_class[order]
+im = ax.imshow(hmap, cmap='Blues', aspect='auto', vmin=0,
+               vmax=hmap.max() * 1.05)
+ax.set_xticks(range(3))
+ax.set_xticklabels(SHAP_CLASS_NAMES, fontsize=7)
+ax.set_yticks(range(len(DEPLOYED_FEATS)))
+ax.set_yticklabels([DEPLOYED_FEATS[i] for i in order], fontsize=7)
+for i in range(len(DEPLOYED_FEATS)):
+    for j in range(3):
+        ax.text(j, i, f'{hmap[i, j]:.3f}', ha='center', va='center', fontsize=6,
+                color='white' if hmap[i, j] > hmap.max() * 0.6 else 'black')
+ax.set_title('mean |SHAP| per class', fontsize=7.5)
+cb = fig.colorbar(im, ax=ax, fraction=0.04, pad=0.02)
+cb.ax.tick_params(labelsize=6)
+fig.tight_layout()
+save_fig(fig, '01_shap_RF_importance')
 
 # ------------------------------------------------------------------ 6 summary
 with open(f'{OUT}/01_clinical_model_summary.txt', 'w', encoding='utf-8') as f:

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """
 =============================================================================
-深度学习预处理: 从 NIfTI CT+mask 提取以肿瘤为中心的 64x64x64 crop
+深度学习预处理: 从 1x1x1 mm 重采样后的 NIfTI CT+mask 提取以肿瘤为中心的
+64x64x64 crop (= 64x64x64 mm)
+- 输入为 ../resample_1mm.py 生成的等间距 1 mm 体数据
 - HU 裁剪到 [-1000, 400] (肺窗), 归一化到 [0, 1]
 - 输出: dl_cache/{ID}.npy (float32, 1x64x64x64) + labels.csv
 =============================================================================
@@ -13,9 +15,10 @@ import nibabel as nib
 from multiprocessing import Pool
 warnings.filterwarnings('ignore')
 
+# 1 x 1 x 1 mm isotropic volumes produced by ../resample_1mm.py
 DATA_ROOT = os.path.abspath(os.path.expanduser(os.environ.get('LUNG_DATA_ROOT') or '~/lung_data'))
-CT_DIR = f'{DATA_ROOT}/CT'
-MASK_DIR = f'{DATA_ROOT}/mask'
+CT_DIR = f'{DATA_ROOT}/CT_1mm'
+MASK_DIR = f'{DATA_ROOT}/MASK_1mm'
 ORIG_DIR = f'{DATA_ROOT}/original_data'
 CACHE_DIR = f'{DATA_ROOT}/dl_cache'
 os.makedirs(CACHE_DIR, exist_ok=True)
